@@ -313,3 +313,29 @@ function playNext(direction) {
 }
 
 init().catch(() => showToast("تعذر فتح مكتبة الموسيقى"));
+/* iPhone controls + lyrics fix */
+(function(){
+const A=document.querySelector('#audio'),P=document.querySelector('#progress');
+const st=document.createElement('style');st.textContent='#progress{height:44px;min-height:44px;position:relative;z-index:60;touch-action:pan-x;-webkit-appearance:none;appearance:none;background:transparent}#progress::-webkit-slider-runnable-track{height:8px;border-radius:99px;background:rgba(255,255,255,.35)}#progress::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:30px;border-radius:50%;background:#fff;margin-top:-11px}.player button,.skip-btn{min-width:48px;min-height:48px}.lyric-line{cursor:pointer;padding:12px 8px;min-height:44px}.lyrics-search{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.lyrics-search input{flex:1;min-width:110px;min-height:44px;border-radius:10px;padding:8px}.lyrics-search button{min-height:44px;padding:8px 14px;border-radius:10px}';document.head.appendChild(st);
+function clampSeek(t){if(!A||!isFinite(A.duration))return;A.currentTime=Math.max(0,Math.min(A.duration,t));}
+let dragging=false;
+if(P){P.addEventListener('pointerdown',()=>dragging=true);P.addEventListener('pointerup',()=>dragging=false);P.addEventListener('pointercancel',()=>dragging=false);const seek=()=>{if(isFinite(A.duration))clampSeek((Number(P.value)/100)*A.duration);};P.addEventListener('input',seek);P.addEventListener('change',seek);}
+if(A)A.addEventListener('timeupdate',()=>{if(dragging||!P||!isFinite(A.duration)||!A.duration)return;P.value=(A.currentTime/A.duration)*100;const e=document.querySelector('#elapsed');if(e)e.textContent=formatTime(A.currentTime);});
+const play=document.querySelector('#playBtn');
+function skipBtn(label,sec){const b=document.createElement('button');b.type='button';b.className='skip-btn';b.textContent=label;b.setAttribute('aria-label',label);b.addEventListener('click',()=>clampSeek((A?A.currentTime:0)+sec));return b;}
+if(play&&play.parentNode){play.parentNode.insertBefore(skipBtn('-10',-10),play);play.parentNode.insertBefore(skipBtn('+10',10),play.nextSibling);}
+const lc=document.querySelector('#syncedLyrics');
+if(lc)lc.addEventListener('click',e=>{const line=e.target.closest('.lyric-line');if(!line)return;const t=Number(line.dataset.time);if(isFinite(t)){clampSeek(t);if(A)A.play().catch(()=>{});}});
+function clean(s){return String(s||'').replace(/\.(mp3|m4a|wav|ogg)$/i,'').replace(/[._]+$/,'').replace(/\s+/g,' ').trim();}
+function setStatus(t){const el=document.querySelector('#lyricsState');if(el)el.textContent=t;}
+function renderLyrics(data,artist,title){const tt=document.querySelector('#lyricsTrackTitle'),ta=document.querySelector('#lyricsTrackArtist');if(tt)tt.textContent=title;if(ta)ta.textContent=artist;if(data&&data.syncedLyrics){const lines=parseLRC(data.syncedLyrics);if(lc)lc.innerHTML=lines.map(l=>'<div class="lyric-line" data-time="'+l.time+'">'+escapeHTML(l.text)+'</div>').join('');setStatus('كلمات متزامنة — اضغط أي سطر للانتقال إليه');return true;}if(data&&data.plainLyrics){if(lc)lc.innerHTML=data.plainLyrics.split('\n').map(x=>'<div class="lyric-line plain">'+escapeHTML(x)+'</div>').join('');setStatus('كلمات الأغنية');return true;}if(lc)lc.innerHTML='<div class="lyric-line plain">لم أجد كلمات لهذه الأغنية</div>';setStatus('لم أجد كلمات لهذه الأغنية — جرّب البحث اليدوي');return false;}
+async function searchLyrics(artist,title){artist=clean(artist);title=clean(title);if(!title)return;setStatus('جارٍ البحث عن الكلمات...');const key='lyrics:'+(artist+'|'+title).toLowerCase();try{const cached=localStorage.getItem(key);if(cached&&renderLyrics(JSON.parse(cached),artist,title))return;}catch(e){}
+const urls=['https://lrclib.net/api/search?track_name='+encodeURIComponent(title)+(artist?'&artist_name='+encodeURIComponent(artist):''),'https://lrclib.net/api/search?q='+encodeURIComponent((artist+' '+title).trim())];
+for(const u of urls){try{const r=await fetch(u);if(!r.ok)continue;const arr=await r.json();if(Array.isArray(arr)&&arr.length){const best=arr.find(x=>x.syncedLyrics)||arr[0];try{localStorage.setItem(key,JSON.stringify(best));}catch(e){}renderLyrics(best,artist,title);return;}}catch(e){}}
+renderLyrics(null,artist,title);}
+fetchLyrics=function(song){if(!song)return;let artist=clean(song.artist),title=clean(song.title);if(!artist||artist==='فنان غير معروف'){const parts=clean(song.name||song.title).split(' - ');if(parts.length>1){artist=clean(parts[0]);title=clean(parts.slice(1).join(' - '));}}searchLyrics(artist,title);};
+const panel=document.querySelector('#lyricsPanel');
+if(panel&&!document.querySelector('.lyrics-search')){const box=document.createElement('div');box.className='lyrics-search';box.innerHTML='<input id="manualArtist" placeholder="الفنان"><input id="manualTitle" placeholder="اسم الأغنية"><button type="button" id="manualLyricsBtn">ابحث عن الكلمات</button>';panel.prepend(box);box.querySelector('#manualLyricsBtn').addEventListener('click',()=>searchLyrics(box.querySelector('#manualArtist').value,box.querySelector('#manualTitle').value));}
+let lastKey='';
+if(A)A.addEventListener('play',()=>{if(typeof currentSong!=='undefined'&&currentSong){const k=(currentSong.artist||'')+'|'+(currentSong.title||'');if(k!==lastKey||!(lc&&lc.querySelector('.lyric-line[data-time]'))){lastKey=k;fetchLyrics(currentSong);}}});
+})();
