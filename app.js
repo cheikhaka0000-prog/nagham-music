@@ -1,0 +1,315 @@
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+const dbName = "NaghamLibrary";
+let songs = [];
+let currentSong = null;
+let objectUrls = new Map();
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(dbName, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("songs")) {
+        db.createObjectStore("songs", { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function dbGetAll() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("songs", "readonly");
+    const request = transaction.objectStore("songs").getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function dbPut(song) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("songs", "readwrite");
+    transaction.objectStore("songs").put(song);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+async function dbDelete(id) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("songs", "readwrite");
+    transaction.objectStore("songs").delete(id);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+function cleanFilename(name) {
+  return name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim();
+}
+
+function parseTrackName(name) {
+  const base = name.replace(/\.[^/.]+$/, "").trim();
+  const parts = base.split(/\s+-\s+/);
+  return parts.length > 1
+    ? { artist: parts.shift().trim(), title: parts.join(" - ").trim() }
+    : { artist: "فنان غير معروف", title: cleanFilename(base) };
+}
+
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds)) return "0:00";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60).toString().padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => toast.classList.remove("show"), 2400);
+}
+
+function artworkMarkup(song) {
+  if (song.cover) return `<img src="${song.cover}" alt="">`;
+  return `<span>♫</span>`;
+}
+
+function renderGrid(container, list) {
+  container.innerHTML = list.map((song) => `
+    <article class="music-card" data-id="${song.id}">
+      <div class="artwork">${artworkMarkup(song)}</div>
+      <button class="card-play" aria-label="تشغيل ${song.title}" data-id="${song.id}">▶</button>
+      <h3>${escapeHTML(song.title)}</h3>
+      <p>${escapeHTML(song.artist)}</p>
+    </article>
+  `).join("");
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+  })[char]);
+}
+
+function refreshLibrary(filter = "") {
+  const query = filter.trim().toLowerCase();
+  const filtered = songs.filter((song) =>
+    `${song.title} ${song.artist}`.toLowerCase().includes(query)
+  );
+  renderGrid($("#recentGrid"), filtered.slice(0, 5));
+  renderGrid($("#libraryGrid"), filtered);
+  $("#songCount").textContent = `${filtered.length} ${filtered.length === 1 ? "أغنية" : "أغاني"}`;
+  $("#homeEmpty").style.display = songs.length ? "none" : "block";
+  $$(".section-heading").forEach((heading) => heading.style.display = songs.length ? "flex" : "none");
+}
+
+async function handleFiles(files) {
+  let added = 0;
+  for (const file of [...files]) {
+    if (!file.type.startsWith("audio/")) continue;
+    const info = parseTrackName(file.name);
+    const song = {
+      id: crypto.randomUUID(),
+      title: info.title,
+      artist: info.artist,
+      fileName: file.name,
+      blob: file,
+      addedAt: Date.now()
+    };
+    await dbPut(song);
+    songs.unshift(song);
+    added++;
+  }
+  refreshLibrary($("#globalSearch").value);
+  showToast(added ? `تمت إضافة ${added} ${added === 1 ? "أغنية" : "أغاني"}` : "اختار ملف صوتي صالح");
+}
+
+function getObjectUrl(song) {
+  if (!objectUrls.has(song.id)) objectUrls.set(song.id, URL.createObjectURL(song.blob));
+  return objectUrls.get(song.id);
+}
+
+async function playSong(song) {
+  currentSong = song;
+  const audio = $("#audio");
+  audio.src = getObjectUrl(song);
+  $("#playerTitle").textContent = song.title;
+  $("#playerArtist").textContent = song.artist;
+  $("#playerArtwork").innerHTML = artworkMarkup(song);
+  $("#lyricsTrackTitle").textContent = song.title;
+  $("#lyricsTrackArtist").textContent = song.artist;
+  $("#lyricsArtwork").innerHTML = artworkMarkup(song);
+  await audio.play();
+  updatePlayIcon(true);
+  fetchLyrics(song);
+}
+
+function updatePlayIcon(isPlaying) {
+  $("#playBtn").innerHTML = isPlaying
+    ? '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg>';
+}
+
+function parseLRC(lrc) {
+  if (!lrc) return [];
+  const lines = [];
+  for (const raw of lrc.split("\n")) {
+    const match = raw.match(/^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/);
+    if (!match) continue;
+    const time = Number(match[1]) * 60 + Number(match[2]) + Number(match[3] || 0) / (match[3]?.length === 3 ? 1000 : 100);
+    lines.push({ time, text: match[4].trim() });
+  }
+  return lines;
+}
+
+async function fetchLyrics(song) {
+  const panel = $("#syncedLyrics");
+  panel.innerHTML = '<span class="lyric-line">جاري البحث عن الكلمات...</span>';
+  try {
+    const duration = $("#audio").duration;
+    let url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(song.title)}&artist_name=${encodeURIComponent(song.artist)}`;
+    if (Number.isFinite(duration)) url += `&duration=${Math.round(duration)}`;
+    let response = await fetch(url);
+    if (!response.ok) {
+      response = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(`${song.artist} ${song.title}`)}`);
+      if (!response.ok) throw new Error("Lyrics not found");
+      const results = await response.json();
+      const result = results.find((item) => item.syncedLyrics || item.plainLyrics) || results[0];
+      renderLyrics(result);
+    } else {
+      renderLyrics(await response.json());
+    }
+  } catch {
+    panel.innerHTML = '<span class="lyric-line">ما لقيناش كلمات متاحة للأغنية دي.</span>';
+  }
+}
+
+function renderLyrics(result) {
+  if (!result) {
+    $("#syncedLyrics").innerHTML = '<span class="lyric-line">ما لقيناش كلمات للأغنية دي.</span>';
+    return;
+  }
+  const lrc = parseLRC(result.syncedLyrics);
+  if (lrc.length) {
+    $("#syncedLyrics").innerHTML = lrc.map((line, index) =>
+      `<div class="lyric-line" data-time="${line.time}" data-index="${index}">${escapeHTML(line.text || "♪")}</div>`
+    ).join("");
+  } else if (result.plainLyrics) {
+    $("#syncedLyrics").innerHTML = result.plainLyrics
+      .split("\n")
+      .map((line) => `<div class="lyric-line">${escapeHTML(line || " ")}</div>`)
+      .join("");
+  } else {
+    $("#syncedLyrics").innerHTML = '<span class="lyric-line">الكلمات مش متاحة حاليًا.</span>';
+  }
+}
+
+async function manualLyricsSearch(event) {
+  event.preventDefault();
+  const track = $("#trackName").value.trim();
+  const artist = $("#artistName").value.trim();
+  const result = $("#lyricsResult");
+  result.innerHTML = '<div class="search-placeholder"><p>جاري البحث...</p></div>';
+  try {
+    let response = await fetch(`https://lrclib.net/api/get?track_name=${encodeURIComponent(track)}&artist_name=${encodeURIComponent(artist)}`);
+    if (!response.ok) {
+      response = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(`${track} ${artist}`)}`);
+    }
+    if (!response.ok) throw new Error("Not found");
+    const data = await response.json();
+    const item = Array.isArray(data) ? data.find((entry) => entry.syncedLyrics || entry.plainLyrics) : data;
+    if (!item || (!item.plainLyrics && !item.syncedLyrics)) throw new Error("No lyrics");
+    const lyrics = item.syncedLyrics || item.plainLyrics;
+    result.innerHTML = `
+      <div class="lyric-text">${escapeHTML(lyrics).replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, "")}</div>
+    `;
+  } catch {
+    result.innerHTML = '<div class="search-placeholder"><span>♪</span><p>ما لقيناش كلمات متاحة لهذا البحث.</p></div>';
+  }
+}
+
+function switchView(name) {
+  $$(".view").forEach((view) => view.classList.remove("active"));
+  $(`#${name}View`)?.classList.add("active");
+  $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
+  if (name !== "search") $("#lyricsPanel").classList.remove("open");
+}
+
+async function init() {
+  songs = (await dbGetAll()).sort((a, b) => b.addedAt - a.addedAt);
+  refreshLibrary();
+
+  $("#sidebarUpload").addEventListener("click", () => $("#fileInput").click());
+  $("#heroUpload").addEventListener("click", () => $("#fileInput").click());
+  $("#fileInput").addEventListener("change", (event) => handleFiles(event.target.files));
+
+  $$("[data-view]").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
+
+  $("#globalSearch").addEventListener("input", (event) => {
+    refreshLibrary(event.target.value);
+    if (event.target.value && !$("#libraryView").classList.contains("active")) switchView("library");
+  });
+
+  document.addEventListener("click", (event) => {
+    const card = event.target.closest(".music-card");
+    if (!card) return;
+    const song = songs.find((item) => item.id === card.dataset.id);
+    if (song) playSong(song);
+  });
+
+  $("#playBtn").addEventListener("click", async () => {
+    if (!currentSong) {
+      if (songs[0]) playSong(songs[0]);
+      return;
+    }
+    if ($("#audio").paused) await $("#audio").play();
+    else $("#audio").pause();
+  });
+
+  $("#audio").addEventListener("play", () => updatePlayIcon(true));
+  $("#audio").addEventListener("pause", () => updatePlayIcon(false));
+  $("#audio").addEventListener("loadedmetadata", () => $("#duration").textContent = formatTime($("#audio").duration));
+  $("#audio").addEventListener("timeupdate", () => {
+    const audio = $("#audio");
+    $("#elapsed").textContent = formatTime(audio.currentTime);
+    $("#progress").value = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
+
+    const lines = $$("#syncedLyrics .lyric-line[data-time]");
+    let active = -1;
+    lines.forEach((line, index) => {
+      if (audio.currentTime >= Number(line.dataset.time)) active = index;
+    });
+    lines.forEach((line, index) => line.classList.toggle("active", index === active));
+    if (active >= 0) lines[active]?.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+  $("#audio").addEventListener("ended", () => playNext(1));
+
+  $("#progress").addEventListener("input", (event) => {
+    if ($("#audio").duration) $("#audio").currentTime = ($("#audio").duration * event.target.value) / 100;
+  });
+  $("#volume").addEventListener("input", (event) => $("#audio").volume = event.target.value);
+  $("#audio").volume = .8;
+
+  $("#prevBtn").addEventListener("click", () => playNext(-1));
+  $("#nextBtn").addEventListener("click", () => playNext(1));
+  $("#lyricsBtn").addEventListener("click", () => $("#lyricsPanel").classList.toggle("open"));
+  $("#closeLyrics").addEventListener("click", () => $("#lyricsPanel").classList.remove("open"));
+  $("#lyricsSearch").addEventListener("submit", manualLyricsSearch);
+}
+
+function playNext(direction) {
+  if (!songs.length) return;
+  const index = currentSong ? songs.findIndex((song) => song.id === currentSong.id) : 0;
+  const nextIndex = (index + direction + songs.length) % songs.length;
+  playSong(songs[nextIndex]);
+}
+
+init().catch(() => showToast("تعذر فتح مكتبة الموسيقى"));
