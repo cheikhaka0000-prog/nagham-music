@@ -342,3 +342,42 @@ if(A)A.addEventListener('play',()=>{if(typeof currentSong!=='undefined'&&current
 (function(){const s=document.createElement('style');s.textContent='.player{flex-wrap:wrap;height:auto;min-height:110px}.progress-wrap{order:-1;flex:1 1 100%;display:flex;align-items:center;gap:8px;position:relative;z-index:60}#progress{flex:1}.controls{flex-wrap:wrap;justify-content:center}';document.head.appendChild(s);})();
 (function(){const p=document.querySelector('#progress'),pl=document.querySelector('.player');if(p&&pl){const w=document.createElement('div');w.style.cssText='order:-1;flex:1 1 100%;display:flex;align-items:center;gap:8px;position:relative;z-index:70;width:100%';const e=document.querySelector('#elapsed'),d=document.querySelector('#duration');if(e)w.appendChild(e);w.appendChild(p);p.style.flex='1';if(d)w.appendChild(d);pl.prepend(w);}})();
 (function(){const s=document.createElement('style');s.textContent='.player{display:flex!important;flex-wrap:wrap!important;height:auto!important;min-height:140px!important;align-items:center}.player>*{min-width:0}';document.head.appendChild(s);})();
+
+/* Apple Music style redesign + ID3 cover art */
+(function(){
+const css=`
+:root{--accent:#fa2d48}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0b0b10;color:#fff}
+.sidebar{display:none!important}
+.main,.content,main{margin:0!important;width:100%!important;max-width:760px;margin-inline:auto!important;padding:18px 16px 230px!important;box-sizing:border-box}
+.hero{border-radius:28px;padding:26px 20px;background:linear-gradient(145deg,#3a1020,#16161f);box-shadow:0 20px 50px rgba(0,0,0,.45)}
+.hero h1{font-size:34px}
+#heroUploadBtn,.upload-btn{background:var(--accent)!important;color:#fff!important;padding:14px 24px;font-weight:700;border:0;border-radius:999px}
+.library-grid,.songs-grid,#libraryGrid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:18px!important}
+.song-card,.track-card{background:#17171f!important;border-radius:20px!important;padding:12px!important;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.35)}
+.song-card img,.track-card img{width:100%!important;aspect-ratio:1;object-fit:cover;border-radius:14px;display:block}
+.song-card h3,.track-card h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:10px 0 2px}
+.song-card p,.track-card p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.65;margin:0}
+.player{position:fixed!important;left:10px!important;right:10px!important;bottom:10px!important;z-index:100!important;display:flex!important;flex-wrap:wrap!important;height:auto!important;padding:12px 14px!important;border-radius:24px!important;background:rgba(28,28,36,.88)!important;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:0 18px 50px rgba(0,0,0,.55);gap:6px 10px;align-items:center;box-sizing:border-box}
+.player-track{display:flex!important;align-items:center;gap:12px;flex:1 1 100%;min-width:0;order:1}
+.player-track img{width:54px!important;height:54px!important;border-radius:12px;object-fit:cover;flex:0 0 54px}
+.player-meta,.track-meta{min-width:0;flex:1}
+#currentTitle,#currentArtist{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+#currentTitle{font-weight:700;font-size:17px}#currentArtist{opacity:.65}
+.player-progress,.progress-area{order:2;flex:1 1 100%;display:flex!important;align-items:center;gap:10px;width:100%}
+#progress{flex:1;height:44px;min-height:44px;accent-color:var(--accent);position:relative;z-index:110}
+#elapsed,#duration{font-size:12px;opacity:.7;min-width:34px;text-align:center}
+.player-controls{order:3;flex:1 1 100%;display:flex!important;justify-content:space-evenly;align-items:center}
+.player-controls button,.player button{min-width:48px;min-height:48px;background:transparent;color:#fff;border:0}
+#playBtn{width:64px;height:64px;border-radius:50%;background:var(--accent)!important;font-size:24px}
+#lyricsPanel{border-radius:28px;background:#14141c;padding:20px}
+.lyric-line{font-size:20px;line-height:1.7;opacity:.45;padding:10px;cursor:pointer;min-height:44px}
+.lyric-line.active{opacity:1;font-size:24px;font-weight:800}
+`;
+const s=document.createElement('style');s.textContent=css;document.head.appendChild(s);
+async function id3Cover(blob){try{const buf=await blob.slice(0,Math.min(blob.size,3000000)).arrayBuffer();const b=new Uint8Array(buf);if(b[0]!==73||b[1]!==68||b[2]!==51)return null;const ver=b[3];const size=((b[6]&127)<<21)|((b[7]&127)<<14)|((b[8]&127)<<7)|(b[9]&127);let p=10;const end=Math.min(b.length,10+size);while(p+10<=end){const id=String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3]);if(!/[A-Z0-9]{4}/.test(id))break;let fs;if(ver===4)fs=((b[p+4]&127)<<21)|((b[p+5]&127)<<14)|((b[p+6]&127)<<7)|(b[p+7]&127);else fs=(b[p+4]<<24)|(b[p+5]<<16)|(b[p+6]<<8)|b[p+7];if(fs<=0)break;if(id==='APIC'){let q=p+10;const enc=b[q++];let mime='';while(q<p+10+fs&&b[q])mime+=String.fromCharCode(b[q++]);q+=2;if(enc===1||enc===2){while(q+1<p+10+fs&&!(b[q]===0&&b[q+1]===0))q+=2;q+=2;}else{while(q<p+10+fs&&b[q])q++;q++;}const img=b.slice(q,p+10+fs);if(img.length)return URL.createObjectURL(new Blob([img],{type:mime||'image/jpeg'}));}p+=10+fs;}}catch(e){}return null;}
+async function applyCovers(){if(typeof songs==='undefined')return;for(const song of songs){if(!song.cover&&song.blob){const url=await id3Cover(song.blob);if(url)song.cover=url;}if(song.cover){document.querySelectorAll('img').forEach(img=>{const card=img.closest('[data-id],.song-card,.track-card');if(card&&(card.dataset.id==song.id||card.textContent.includes(song.title)))img.src=song.cover;});if(typeof currentSong!=='undefined'&&currentSong&&currentSong.id===song.id){const pc=document.querySelector('#currentCover,.player-track img');if(pc)pc.src=song.cover;}}}}
+setTimeout(applyCovers,800);setInterval(applyCovers,4000);
+const fi=document.querySelector('#fileInput');if(fi)fi.addEventListener('change',()=>setTimeout(applyCovers,1200));
+const A=document.querySelector('#audio');if(A)A.addEventListener('play',()=>setTimeout(applyCovers,300));
+})();
