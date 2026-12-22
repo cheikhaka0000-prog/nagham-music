@@ -339,3 +339,4 @@ if(panel&&!document.querySelector('.lyrics-search')){const box=document.createEl
 let lastKey='';
 if(A)A.addEventListener('play',()=>{if(typeof currentSong!=='undefined'&&currentSong){const k=(currentSong.artist||'')+'|'+(currentSong.title||'');if(k!==lastKey||!(lc&&lc.querySelector('.lyric-line[data-time]'))){lastKey=k;fetchLyrics(currentSong);}}});
 })();
+(function(){const s=document.createElement('style');s.textContent='.player{flex-wrap:wrap;height:auto;min-height:110px}.progress-wrap{order:-1;flex:1 1 100%;display:flex;align-items:center;gap:8px;position:relative;z-index:60}#progress{flex:1}.controls{flex-wrap:wrap;justify-content:center}';document.head.appendChild(s);})();
